@@ -10,6 +10,7 @@ mkdir -p "$APP/Contents/MacOS"
 swiftc -O -swift-version 6 -framework AppKit -framework WebKit \
   "$DIR/FariAppStateGen.swift" \
   "$DIR/FariMenusGen.swift" \
+  "$DIR/FariThemeGen.swift" \
   "$DIR/VitrumCore.swift" \
   "$DIR/main.swift" \
   -o "$APP/Contents/MacOS/Vitrum"

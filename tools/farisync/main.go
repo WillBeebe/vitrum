@@ -26,6 +26,11 @@ var targets = []targetSpec{
 		output:    "FariMenusGen.swift",
 		namespace: "FariMenus",
 	},
+	{
+		source:    "fari/theme.fari",
+		output:    "FariThemeGen.swift",
+		namespace: "FariTheme",
+	},
 }
 
 func resolveFaric(explicit, repoRoot string) (string, error) {

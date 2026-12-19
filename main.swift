@@ -1,16 +1,16 @@
 import AppKit
 import WebKit
 
+// Thin macOS AppKit/WebKit shell. All menus, keyboard shortcuts, responder
+// routing, layout metrics, URL rules, zoom steps, and state transitions are
+// compiled from checked Fari 4 sources (fari/*.fari -> Fari*Gen.swift).
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, NSTextFieldDelegate {
     private var window: NSWindow!
     private var webView: WKWebView!
     private var urlBar: NSVisualEffectView!
     private var urlField: NSTextField!
-    private var titleObservation: NSKeyValueObservation?
-    private var loadingObservation: NSKeyValueObservation?
-    private var backObservation: NSKeyValueObservation?
-    private var forwardObservation: NSKeyValueObservation?
+    private var observations: [NSKeyValueObservation] = []
     private weak var activeNavigation: WKNavigation?
     private let state = VitrumStateController()
     private var lastMenuModel: FariMenus.MenuModel?
@@ -25,11 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let launch = state.consumeInitialLaunch(argURL: argURL)
         switch launch.action {
         case .loadPending, .loadArgument:
-            if let initial = launch.url {
-                load(initial)
-            } else {
-                showURLBar()
-            }
+            if let initial = launch.url { load(initial) } else { showURLBar() }
         case .showURLBar:
             showURLBar()
         }
@@ -40,13 +36,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let url = urls.first else { return }
-        switch state.receiveOpenURL(url.absoluteString) {
-        case .loadImmediately:
+        if state.receiveOpenURL(url.absoluteString) == .loadImmediately {
             load(url.absoluteString)
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
-        case .queuePending:
-            break
         }
     }
 
@@ -55,9 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         return true
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
-    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     private func setupWindow() {
         let config = WKWebViewConfiguration()
@@ -77,16 +68,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         urlBar.blendingMode = .withinWindow
         urlBar.state = .active
         urlBar.wantsLayer = true
-        urlBar.layer?.cornerRadius = 10
-        urlBar.layer?.borderWidth = 0.5
+        urlBar.layer?.cornerRadius = FariTheme.urlBarRadius
+        urlBar.layer?.borderWidth = FariTheme.urlBarBorderWidth
         urlBar.layer?.borderColor = NSColor.separatorColor.cgColor
-        urlBar.shadow = {
-            let s = NSShadow()
-            s.shadowBlurRadius = 16
-            s.shadowOffset = NSSize(width: 0, height: -4)
-            s.shadowColor = NSColor.black.withAlphaComponent(0.25)
-            return s
-        }()
+        let shadow = NSShadow()
+        shadow.shadowBlurRadius = FariTheme.urlBarShadowBlur
+        shadow.shadowOffset = NSSize(width: 0, height: FariTheme.urlBarShadowOffsetY)
+        shadow.shadowColor = NSColor.black.withAlphaComponent(FariTheme.urlBarShadowAlpha)
+        urlBar.shadow = shadow
         urlBar.isHidden = !state.isURLBarVisible
 
         urlField = NSTextField()
@@ -94,8 +83,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         urlField.isBordered = false
         urlField.drawsBackground = false
         urlField.focusRingType = .none
-        urlField.font = .systemFont(ofSize: 15)
-        urlField.placeholderString = "Enter URL and press Return"
+        urlField.font = .systemFont(ofSize: FariTheme.urlFieldFontSize)
+        urlField.placeholderString = (try? FariAppState.urlPlaceholder()) ?? "Enter URL and press Return"
         urlField.usesSingleLineMode = true
         urlField.lineBreakMode = .byTruncatingHead
         urlField.delegate = self
@@ -107,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         root.addSubview(webView)
         root.addSubview(urlBar)
 
-        let preferredWidth = urlBar.widthAnchor.constraint(equalToConstant: 620)
+        let preferredWidth = urlBar.widthAnchor.constraint(equalToConstant: FariTheme.urlBarWidth)
         preferredWidth.priority = .defaultHigh
 
         NSLayoutConstraint.activate([
@@ -116,59 +105,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             webView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
 
-            urlBar.topAnchor.constraint(equalTo: root.topAnchor, constant: 16),
+            urlBar.topAnchor.constraint(equalTo: root.topAnchor, constant: FariTheme.urlBarTop),
             urlBar.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            urlBar.leadingAnchor.constraint(greaterThanOrEqualTo: root.leadingAnchor, constant: 24),
-            urlBar.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -24),
+            urlBar.leadingAnchor.constraint(greaterThanOrEqualTo: root.leadingAnchor, constant: FariTheme.urlBarInsetX),
+            urlBar.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -FariTheme.urlBarInsetX),
             preferredWidth,
-            urlBar.heightAnchor.constraint(equalToConstant: 42),
+            urlBar.heightAnchor.constraint(equalToConstant: FariTheme.urlBarHeight),
 
-            urlField.leadingAnchor.constraint(equalTo: urlBar.leadingAnchor, constant: 14),
-            urlField.trailingAnchor.constraint(equalTo: urlBar.trailingAnchor, constant: -14),
+            urlField.leadingAnchor.constraint(equalTo: urlBar.leadingAnchor, constant: FariTheme.urlFieldPadX),
+            urlField.trailingAnchor.constraint(equalTo: urlBar.trailingAnchor, constant: -FariTheme.urlFieldPadX),
             urlField.centerYAnchor.constraint(equalTo: urlBar.centerYAnchor),
         ])
 
         window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1280, height: 840),
+            contentRect: NSRect(x: 0, y: 0, width: FariTheme.windowWidth, height: FariTheme.windowHeight),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
-        window.title = "Vitrum"
+        window.title = (try? FariAppState.appWindowTitle()) ?? "Vitrum"
         window.tabbingMode = .disallowed
         window.backgroundColor = .windowBackgroundColor
         window.contentView = root
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 320, height: 240)
+        window.minSize = NSSize(width: FariTheme.windowMinWidth, height: FariTheme.windowMinHeight)
         window.center()
-        window.setFrameAutosaveName("VitrumMainWindow")
+        window.setFrameAutosaveName((try? FariAppState.frameAutosaveName()) ?? "VitrumMainWindow")
 
-        titleObservation = webView.observe(\.title, options: [.new]) { [weak self] _, _ in
-            Task { @MainActor [weak self] in
-                self?.updateWindowTitle()
-            }
-        }
-        loadingObservation = webView.observe(\.isLoading, options: [.new]) { [weak self] _, _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.state.updateWebKitFlags(isLoading: self.webView.isLoading)
-                self.syncMenusIfNeeded()
-            }
-        }
-        backObservation = webView.observe(\.canGoBack, options: [.new]) { [weak self] _, _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.state.updateWebKitFlags(canGoBack: self.webView.canGoBack)
-                self.syncMenusIfNeeded()
-            }
-        }
-        forwardObservation = webView.observe(\.canGoForward, options: [.new]) { [weak self] _, _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.state.updateWebKitFlags(canGoForward: self.webView.canGoForward)
-                self.syncMenusIfNeeded()
-            }
-        }
+        observations = [
+            webView.observe(\.title, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor [weak self] in self?.updateWindowTitle() }
+            },
+            webView.observe(\.isLoading, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.state.updateWebKitFlags(isLoading: self.webView.isLoading)
+                    self.syncMenusIfNeeded()
+                }
+            },
+            webView.observe(\.canGoBack, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.state.updateWebKitFlags(canGoBack: self.webView.canGoBack)
+                    self.syncMenusIfNeeded()
+                }
+            },
+            webView.observe(\.canGoForward, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.state.updateWebKitFlags(canGoForward: self.webView.canGoForward)
+                    self.syncMenusIfNeeded()
+                }
+            },
+        ]
     }
 
     private func setupMenus() {
@@ -196,52 +185,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     private func handleMenuIntent(_ intent: FariMenus.MenuIntent) {
         state.dispatchMenuIntent(intent)
+        guard let cmd = FariAppState.MenuCommand(rawValue: intent.fariTag),
+              let effect = try? FariAppState.menuEffect(cmd: cmd)
+        else { return }
 
-        switch intent {
-        case .hideVitrum:
+        switch effect {
+        case .hideApp:
             NSApp.hide(nil)
-        case .hideOthers:
+        case .hideOtherApps:
             NSApp.hideOtherApplications(nil)
-        case .showAll:
+        case .unhideAllApps:
             NSApp.unhideAllApplications(nil)
-        case .quitVitrum:
+        case .terminateApp:
             NSApp.terminate(nil)
-        case .openLocation:
-            focusURLBar()
-        case .closeWindow:
-            if !NSApp.sendAction(#selector(NSWindow.performClose(_:)), to: nil, from: nil) {
-                window?.performClose(nil)
+        case .focusURLBar:
+            state.apply(.focusURLBar)
+            applyURLBarVisibility(forceFocus: true)
+        case .sendFirstResponder:
+            let selName = (try? FariAppState.menuResponderSelector(cmd: cmd)) ?? ""
+            guard !selName.isEmpty else { return }
+            let sel = Selector(selName)
+            if !NSApp.sendAction(sel, to: nil, from: nil) {
+                window?.perform(sel, with: nil)
             }
-        case .undo:
-            _ = NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
-        case .redo:
-            _ = NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
-        case .cut:
-            _ = NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: nil)
-        case .copy:
-            _ = NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
-        case .paste:
-            _ = NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
-        case .selectAll:
-            _ = NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
-        case .reloadPage:
-            reloadPage()
-        case .stopLoading:
-            stopLoading()
+        case .reloadWebView:
+            if let nav = webView.reload() {
+                activeNavigation = nav
+                state.apply(.reload)
+                syncMenusIfNeeded()
+            }
+        case .stopWebView:
+            activeNavigation = nil
+            webView.stopLoading()
+            state.updateWebKitFlags(isLoading: false)
+            state.apply(.stop)
+            applyURLBarVisibility()
+            syncMenusIfNeeded()
         case .zoomReset:
             applyZoom(.reset)
         case .zoomIn:
             applyZoom(.zoomIn)
         case .zoomOut:
             applyZoom(.zoomOut)
-        case .toggleFullScreen:
-            if !NSApp.sendAction(#selector(NSWindow.toggleFullScreen(_:)), to: nil, from: nil) {
-                window?.toggleFullScreen(nil)
+        case .goBackWebView:
+            if let nav = webView.goBack() {
+                activeNavigation = nav
+                state.apply(.goBack)
+                syncMenusIfNeeded()
             }
-        case .goBack:
-            goBack()
-        case .goForward:
-            goForward()
+        case .goForwardWebView:
+            if let nav = webView.goForward() {
+                activeNavigation = nav
+                state.apply(.goForward)
+                syncMenusIfNeeded()
+            }
         }
     }
 
@@ -256,18 +253,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private func load(_ raw: String) {
         switch VitrumURLHelper.normalize(raw) {
         case .empty:
-            if !state.isURLBarVisible && !state.canDismissURLBar(webViewHasURL: webView.url != nil) {
-                showURLBar()
-            }
-            return
+            let show = (try? FariAppState.emptyUrlShouldShowBar(
+                isVisible: state.isURLBarVisible,
+                canDismiss: state.canDismissURLBar(webViewHasURL: webView.url != nil)
+            )) ?? false
+            if show { showURLBar() }
         case .invalid:
-            let wasHidden = !state.isURLBarVisible
             state.apply(.submitInvalidURL)
-            NSSound.beep()
-            if wasHidden && state.isURLBarVisible {
-                applyURLBarVisibility(prefill: raw, forceFocus: true)
+            if (try? FariAppState.shouldBeepOnEvent(event: .submitInvalidURL)) == true {
+                NSSound.beep()
             }
-            return
+            applyURLBarVisibility(prefill: raw, forceFocus: false)
         case .valid(let url):
             state.apply(.submitValidURL)
             applyURLBarVisibility()
@@ -277,68 +273,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     private func applyURLBarVisibility(prefill: String? = nil, forceFocus: Bool = false) {
-        if state.isURLBarVisible {
-            let wasHidden = urlBar.isHidden
-            if wasHidden || prefill != nil || forceFocus {
-                urlField.stringValue = prefill ?? webView.url?.absoluteString ?? urlField.stringValue
-                urlBar.isHidden = false
-                window.makeFirstResponder(urlField)
-                urlField.currentEditor()?.selectAll(nil)
-            }
-        } else if !urlBar.isHidden {
+        let cmd = (try? FariAppState.urlBarCommand(
+            wasVisible: !urlBar.isHidden,
+            nowVisible: state.isURLBarVisible,
+            forceFocus: forceFocus,
+            hasPrefill: prefill != nil
+        )) ?? .noChange
+
+        switch cmd {
+        case .noChange:
+            break
+        case .showWithPrefill:
+            urlField.stringValue = prefill ?? webView.url?.absoluteString ?? urlField.stringValue
+            urlBar.isHidden = false
+            window.makeFirstResponder(urlField)
+            urlField.currentEditor()?.selectAll(nil)
+        case .showAndFocus:
+            urlField.stringValue = webView.url?.absoluteString ?? urlField.stringValue
+            urlBar.isHidden = false
+            window.makeFirstResponder(urlField)
+            urlField.currentEditor()?.selectAll(nil)
+        case .hideAndFocusWebView:
             urlBar.isHidden = true
             window.makeFirstResponder(webView)
         }
     }
 
     private func showURLBar(prefill: String? = nil) {
-        if !state.isURLBarVisible {
-            state.apply(.focusURLBar)
-        }
+        if !state.isURLBarVisible { state.apply(.focusURLBar) }
         applyURLBarVisibility(prefill: prefill, forceFocus: true)
     }
 
-    private func focusURLBar() {
-        state.apply(.focusURLBar)
-        applyURLBarVisibility(forceFocus: true)
-    }
-
-    @objc private func submitURL() {
-        load(urlField.stringValue)
-    }
-
-    private func reloadPage() {
-        if let nav = webView.reload() {
-            activeNavigation = nav
-            state.apply(.reload)
-            syncMenusIfNeeded()
-        }
-    }
-
-    private func stopLoading() {
-        activeNavigation = nil
-        webView.stopLoading()
-        state.updateWebKitFlags(isLoading: false)
-        state.apply(.stop)
-        applyURLBarVisibility()
-        syncMenusIfNeeded()
-    }
-
-    private func goBack() {
-        if let nav = webView.goBack() {
-            activeNavigation = nav
-            state.apply(.goBack)
-            syncMenusIfNeeded()
-        }
-    }
-
-    private func goForward() {
-        if let nav = webView.goForward() {
-            activeNavigation = nav
-            state.apply(.goForward)
-            syncMenusIfNeeded()
-        }
-    }
+    @objc private func submitURL() { load(urlField.stringValue) }
 
     private func applyZoom(_ action: FariAppState.ZoomAction) {
         state.applyZoom(action)
@@ -364,16 +330,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         return false
     }
 
-    // Keep popups / target="_blank" inside the single window.
     func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if (try? FariAppState.shouldOpenPopupInSameWindow(
-            hasTargetFrame: navigationAction.targetFrame != nil
-        )) == true {
+        if (try? FariAppState.shouldOpenPopupInSameWindow(hasTargetFrame: navigationAction.targetFrame != nil)) == true {
             state.apply(.submitValidURL)
             applyURLBarVisibility()
             activeNavigation = webView.load(navigationAction.request)
@@ -384,35 +347,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         state.apply(.didCommit)
-        if let url = webView.url?.absoluteString {
-            urlField.stringValue = url
-        }
+        if let url = webView.url?.absoluteString { urlField.stringValue = url }
         syncMenusIfNeeded()
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if navigation != nil && navigation === activeNavigation {
-            activeNavigation = nil
-        }
-        state.updateWebKitFlags(
-            isLoading: webView.isLoading,
-            canGoBack: webView.canGoBack,
-            canGoForward: webView.canGoForward
-        )
+        if navigation != nil && navigation === activeNavigation { activeNavigation = nil }
+        state.updateWebKitFlags(isLoading: webView.isLoading, canGoBack: webView.canGoBack, canGoForward: webView.canGoForward)
         state.apply(.didFinish)
         updateWindowTitle()
         syncMenusIfNeeded()
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        if navigation != nil && navigation === activeNavigation {
-            activeNavigation = nil
-        }
-        state.updateWebKitFlags(
-            isLoading: webView.isLoading,
-            canGoBack: webView.canGoBack,
-            canGoForward: webView.canGoForward
-        )
+        if navigation != nil && navigation === activeNavigation { activeNavigation = nil }
+        state.updateWebKitFlags(isLoading: webView.isLoading, canGoBack: webView.canGoBack, canGoForward: webView.canGoForward)
         state.apply(.didFinish)
         syncMenusIfNeeded()
     }
@@ -422,13 +371,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let isCancelled = nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
         if !((try? FariAppState.shouldHandleProvisionalError(isCancelled: isCancelled)) ?? true) {
             let matchesActive = navigation != nil && navigation === activeNavigation
-            if matchesActive {
-                activeNavigation = nil
-            }
-            if (try? FariAppState.shouldClearPendingOnCancel(
-                matchesActiveNav: matchesActive,
-                isStillLoading: webView.isLoading
-            )) == true {
+            if matchesActive { activeNavigation = nil }
+            if (try? FariAppState.shouldClearPendingOnCancel(matchesActiveNav: matchesActive, isStillLoading: webView.isLoading)) == true {
                 state.apply(.didCancelNavigation)
                 applyURLBarVisibility()
                 syncMenusIfNeeded()
@@ -436,12 +380,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             return
         }
 
-        if navigation != nil && navigation === activeNavigation {
-            activeNavigation = nil
-        }
+        if navigation != nil && navigation === activeNavigation { activeNavigation = nil }
         state.updateWebKitFlags(isLoading: webView.isLoading)
         state.apply(.didFailProvisional)
-        NSSound.beep()
+        if (try? FariAppState.shouldBeepOnEvent(event: .didFailProvisional)) == true {
+            NSSound.beep()
+        }
         if (try? FariAppState.shouldShowErrorTitle(hasLoadedUrl: webView.url != nil)) == true {
             updateWindowTitle()
         }
@@ -455,7 +399,5 @@ MainActor.assumeIsolated {
     let app = NSApplication.shared
     let delegate = AppDelegate()
     app.delegate = delegate
-    withExtendedLifetime(delegate) {
-        app.run()
-    }
+    withExtendedLifetime(delegate) { app.run() }
 }

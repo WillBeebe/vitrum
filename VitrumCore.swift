@@ -20,47 +20,24 @@ public enum VitrumURLNormalizeResult: Equatable, Sendable {
 public enum VitrumURLHelper: Sendable {
     public static func classify(_ raw: String) -> (trimmed: String, kind: FariAppState.URLInputKind) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            return (trimmed, .empty)
-        }
-        if trimmed.contains("://") {
-            return (trimmed, .hasScheme)
-        }
-        if trimmed.hasPrefix("about:") {
-            return (trimmed, .aboutScheme)
-        }
-        if trimmed == "localhost"
-            || trimmed.hasPrefix("localhost:")
-            || trimmed.hasPrefix("localhost/")
-        {
+        if trimmed.isEmpty { return (trimmed, .empty) }
+        if trimmed.contains("://") { return (trimmed, .hasScheme) }
+        if trimmed.hasPrefix("about:") { return (trimmed, .aboutScheme) }
+        if trimmed == "localhost" || trimmed.hasPrefix("localhost:") || trimmed.hasPrefix("localhost/") {
             return (trimmed, .localhost)
         }
-        if trimmed.hasPrefix("127.0.0.1") {
-            return (trimmed, .loopbackIPv4)
-        }
-        if trimmed.hasPrefix("[::1]") {
-            return (trimmed, .loopbackIPv6)
-        }
+        if trimmed.hasPrefix("127.0.0.1") { return (trimmed, .loopbackIPv4) }
+        if trimmed.hasPrefix("[::1]") { return (trimmed, .loopbackIPv6) }
         return (trimmed, .remoteHost)
     }
 
     public static func normalize(_ raw: String) -> VitrumURLNormalizeResult {
         let (trimmed, kind) = classify(raw)
         let rule = (try? FariAppState.urlSchemeRule(kind: kind)) ?? .rejectEmpty
-        let target: String
-        switch rule {
-        case .rejectEmpty:
-            return .empty
-        case .preserveExisting:
-            target = trimmed
-        case .prependHTTP:
-            target = "http://\(trimmed)"
-        case .prependHTTPS:
-            target = "https://\(trimmed)"
-        }
-        guard let url = URL(string: target) else {
-            return .invalid(target)
-        }
+        if rule == .rejectEmpty { return .empty }
+        let prefix = (try? FariAppState.urlSchemePrefix(rule: rule)) ?? ""
+        let target = prefix + trimmed
+        guard let url = URL(string: target) else { return .invalid(target) }
         return .valid(url)
     }
 }
@@ -80,62 +57,41 @@ public enum VitrumTitleResolver: Sendable {
             return trimmedTitle
         case .hostFallback:
             return trimmedHost
-        case .failedToLoad:
-            return "Vitrum — Failed to load"
-        case .defaultVitrum:
-            return "Vitrum"
+        case .failedToLoad, .defaultVitrum:
+            return (try? FariAppState.staticWindowTitle(kind: kind)) ?? "Vitrum"
         }
     }
 }
 
 @MainActor
 public enum VitrumMenuBuilder {
-    public static func shortcut(forClasses classes: [String]) -> VitrumMenuShortcut? {
-        for token in classes {
-            switch token {
-            case "shortcut-cmd-h":
-                return VitrumMenuShortcut(keyEquivalent: "h", modifierMask: [.command])
-            case "shortcut-cmd-opt-h":
-                return VitrumMenuShortcut(keyEquivalent: "h", modifierMask: [.command, .option])
-            case "shortcut-cmd-q":
-                return VitrumMenuShortcut(keyEquivalent: "q", modifierMask: [.command])
-            case "shortcut-cmd-l":
-                return VitrumMenuShortcut(keyEquivalent: "l", modifierMask: [.command])
-            case "shortcut-cmd-w":
-                return VitrumMenuShortcut(keyEquivalent: "w", modifierMask: [.command])
-            case "shortcut-cmd-z":
-                return VitrumMenuShortcut(keyEquivalent: "z", modifierMask: [.command])
-            case "shortcut-cmd-shift-z":
-                return VitrumMenuShortcut(keyEquivalent: "Z", modifierMask: [.command])
-            case "shortcut-cmd-x":
-                return VitrumMenuShortcut(keyEquivalent: "x", modifierMask: [.command])
-            case "shortcut-cmd-c":
-                return VitrumMenuShortcut(keyEquivalent: "c", modifierMask: [.command])
-            case "shortcut-cmd-v":
-                return VitrumMenuShortcut(keyEquivalent: "v", modifierMask: [.command])
-            case "shortcut-cmd-a":
-                return VitrumMenuShortcut(keyEquivalent: "a", modifierMask: [.command])
-            case "shortcut-cmd-r":
-                return VitrumMenuShortcut(keyEquivalent: "r", modifierMask: [.command])
-            case "shortcut-cmd-dot":
-                return VitrumMenuShortcut(keyEquivalent: ".", modifierMask: [.command])
-            case "shortcut-cmd-0":
-                return VitrumMenuShortcut(keyEquivalent: "0", modifierMask: [.command])
-            case "shortcut-cmd-eq":
-                return VitrumMenuShortcut(keyEquivalent: "=", modifierMask: [.command])
-            case "shortcut-cmd-minus":
-                return VitrumMenuShortcut(keyEquivalent: "-", modifierMask: [.command])
-            case "shortcut-cmd-ctrl-f":
-                return VitrumMenuShortcut(keyEquivalent: "f", modifierMask: [.command, .control])
-            case "shortcut-cmd-lbracket":
-                return VitrumMenuShortcut(keyEquivalent: "[", modifierMask: [.command])
-            case "shortcut-cmd-rbracket":
-                return VitrumMenuShortcut(keyEquivalent: "]", modifierMask: [.command])
-            default:
-                continue
-            }
+    private static let allEnabledFrame: FariMenus.Frame = {
+        let model = FariMenus.MenuModel(
+            notLoading: false,
+            atDefaultZoom: false,
+            atMaxZoom: false,
+            atMinZoom: false,
+            cannotGoBack: false,
+            cannotGoForward: false
+        )
+        return (try? FariMenus.render(model)) ?? FariMenus.Frame()
+    }()
+
+    public static func modifierFlags(for kind: FariAppState.ModifierKind) -> NSEvent.ModifierFlags {
+        switch kind {
+        case .none: return []
+        case .cmd: return [.command]
+        case .cmdOpt: return [.command, .option]
+        case .cmdCtrl: return [.command, .control]
         }
-        return nil
+    }
+
+    public static func shortcut(for intent: FariMenus.MenuIntent) -> VitrumMenuShortcut? {
+        guard let cmd = FariAppState.MenuCommand(rawValue: intent.fariTag) else { return nil }
+        let key = (try? FariAppState.menuShortcutKey(cmd: cmd)) ?? ""
+        guard !key.isEmpty else { return nil }
+        let modKind = (try? FariAppState.menuShortcutModifiers(cmd: cmd)) ?? .none
+        return VitrumMenuShortcut(keyEquivalent: key, modifierMask: modifierFlags(for: modKind))
     }
 
     public static func buildMainMenu(
@@ -144,7 +100,7 @@ public enum VitrumMenuBuilder {
     ) -> (frame: FariMenus.Frame, menu: NSMenu) {
         let frame = (try? FariMenus.render(model)) ?? FariMenus.Frame()
         let menu = FariMenus.buildNSMenu(from: frame, title: "MainMenu", onIntent: onIntent)
-        applyShortcuts(nodes: frame.nodes, to: menu)
+        applyShortcuts(nodes: frame.nodes, templateNodes: allEnabledFrame.nodes, to: menu)
         return (frame, menu)
     }
 
@@ -153,26 +109,19 @@ public enum VitrumMenuBuilder {
             let freshItems = freshMenu.items
             freshMenu.removeAllItems()
             targetMenu.removeAllItems()
-            for item in freshItems {
-                targetMenu.addItem(item)
-            }
+            for item in freshItems { targetMenu.addItem(item) }
             return
         }
-
         for (existingTop, freshTop) in zip(targetMenu.items, freshMenu.items) {
             guard let existingSub = existingTop.submenu,
                   let freshSub = freshTop.submenu,
                   existingSub.title == freshSub.title
-            else {
-                continue
-            }
+            else { continue }
             if !submenuMatches(existing: existingSub, fresh: freshSub) {
                 let replacementItems = freshSub.items
                 freshSub.removeAllItems()
                 existingSub.removeAllItems()
-                for item in replacementItems {
-                    existingSub.addItem(item)
-                }
+                for item in replacementItems { existingSub.addItem(item) }
             }
         }
     }
@@ -182,29 +131,40 @@ public enum VitrumMenuBuilder {
         for idx in 0..<fresh.items.count {
             let lhs = existing.items[idx]
             let rhs = fresh.items[idx]
-            if lhs.isSeparatorItem != rhs.isSeparatorItem { return false }
-            if lhs.title != rhs.title { return false }
-            if lhs.isEnabled != rhs.isEnabled { return false }
-            if lhs.keyEquivalent != rhs.keyEquivalent { return false }
-            if lhs.keyEquivalentModifierMask != rhs.keyEquivalentModifierMask { return false }
+            if lhs.isSeparatorItem != rhs.isSeparatorItem
+                || lhs.title != rhs.title
+                || lhs.isEnabled != rhs.isEnabled
+                || lhs.keyEquivalent != rhs.keyEquivalent
+                || lhs.keyEquivalentModifierMask != rhs.keyEquivalentModifierMask
+            {
+                return false
+            }
         }
         return true
     }
 
-    private static func applyShortcuts(nodes: [FariMenus.Node], to menu: NSMenu) {
-        let count = min(nodes.count, menu.items.count)
+    private static func applyShortcuts(
+        nodes: [FariMenus.Node],
+        templateNodes: [FariMenus.Node],
+        to menu: NSMenu
+    ) {
+        let count = min(nodes.count, min(templateNodes.count, menu.items.count))
         for idx in 0..<count {
             let node = nodes[idx]
+            let tmpl = templateNodes[idx]
             let item = menu.items[idx]
             switch node.kind {
             case .group:
                 if let sub = item.submenu {
-                    applyShortcuts(nodes: node.children, to: sub)
+                    applyShortcuts(nodes: node.children, templateNodes: tmpl.children, to: sub)
                 }
             case .button:
-                if let shortcut = shortcut(forClasses: node.classes) {
-                    item.keyEquivalent = shortcut.keyEquivalent
-                    item.keyEquivalentModifierMask = shortcut.modifierMask
+                if let slot = tmpl.bindingSlot,
+                   Int(slot) < allEnabledFrame.bindings.count,
+                   let sc = shortcut(for: allEnabledFrame.bindings[Int(slot)].intent)
+                {
+                    item.keyEquivalent = sc.keyEquivalent
+                    item.keyEquivalentModifierMask = sc.modifierMask
                 }
             case .text, .image, .progress:
                 break
@@ -215,59 +175,43 @@ public enum VitrumMenuBuilder {
 
 @MainActor
 public final class VitrumStateController {
-    public private(set) var launchPhase: FariAppState.LaunchPhase = .booting
-    public private(set) var navigationPhase: FariAppState.NavigationPhase = .blank
-    public private(set) var urlBarPhase: FariAppState.URLBarPhase = .hidden
-    public private(set) var zoomPercent: UInt64 = 100
-    public private(set) var webViewIsLoading: Bool = false
-    public private(set) var canGoBack: Bool = false
-    public private(set) var canGoForward: Bool = false
+    public private(set) var browser: FariAppState.BrowserState
     public private(set) var pendingURL: String? = nil
-
     public let menuMachine = FariMenus.MachineStore()
 
-    public init() {}
-
-    public var hasPendingLoad: Bool {
-        (try? FariAppState.navigationHasPendingLoad(phase: navigationPhase)) ?? false
+    public init() {
+        self.browser = try! FariAppState.initialBrowserState()
     }
 
-    public var hasLoadedURL: Bool {
-        (try? FariAppState.navigationHasLoadedUrl(phase: navigationPhase)) ?? false
-    }
+    public var launchPhase: FariAppState.LaunchPhase { browser.launch }
+    public var navigationPhase: FariAppState.NavigationPhase { browser.nav }
+    public var urlBarPhase: FariAppState.URLBarPhase { browser.urlBar }
+    public var zoomStep: FariAppState.ZoomStep { browser.zoom }
+    public var zoomPercent: UInt64 { (try? FariAppState.zoomStepPercent(step: browser.zoom)) ?? 100 }
+    public var pageZoom: CGFloat { CGFloat(zoomPercent) / 100.0 }
+    public var webViewIsLoading: Bool { browser.webviewLoading }
+    public var canGoBack: Bool { browser.canGoBack }
+    public var canGoForward: Bool { browser.canGoForward }
 
-    public var isFailedBlank: Bool {
-        (try? FariAppState.navigationIsFailedBlank(phase: navigationPhase)) ?? false
-    }
-
-    public var isURLBarVisible: Bool {
-        (try? FariAppState.urlBarIsVisible(phase: urlBarPhase)) ?? false
-    }
-
-    public var isLoading: Bool {
-        hasPendingLoad || webViewIsLoading
-    }
-
-    public var pageZoom: CGFloat {
-        CGFloat(zoomPercent) / 100.0
-    }
+    public var hasPendingLoad: Bool { (try? FariAppState.navigationHasPendingLoad(phase: browser.nav)) ?? false }
+    public var hasLoadedURL: Bool { (try? FariAppState.navigationHasLoadedUrl(phase: browser.nav)) ?? false }
+    public var isFailedBlank: Bool { (try? FariAppState.navigationIsFailedBlank(phase: browser.nav)) ?? false }
+    public var isURLBarVisible: Bool { (try? FariAppState.urlBarIsVisible(phase: browser.urlBar)) ?? false }
+    public var isLoading: Bool { (try? FariAppState.isEffectivelyLoading(s: browser)) ?? false }
 
     public func canDismissURLBar(webViewHasURL: Bool) -> Bool {
-        (try? FariAppState.canDismissUrlBar(
-            hasLoadedUrl: webViewHasURL || hasLoadedURL,
-            hasPendingLoad: hasPendingLoad
-        )) ?? false
+        (try? FariAppState.browserCanDismissUrlBar(s: browser, webviewHasUrl: webViewHasURL)) ?? false
     }
 
     public func markReady() {
-        launchPhase = .ready
+        if let next = try? FariAppState.markBrowserReady(s: browser) {
+            browser = next
+        }
     }
 
     public func receiveOpenURL(_ urlString: String) -> FariAppState.OpenURLDisposition {
-        let disposition = (try? FariAppState.openUrlDisposition(phase: launchPhase)) ?? .queuePending
-        if disposition == .queuePending {
-            pendingURL = urlString
-        }
+        let disposition = (try? FariAppState.openUrlDisposition(phase: browser.launch)) ?? .queuePending
+        if disposition == .queuePending { pendingURL = urlString }
         return disposition
     }
 
@@ -290,22 +234,16 @@ public final class VitrumStateController {
     }
 
     public func apply(_ event: FariAppState.NavigationEvent) {
-        let nextBar = (try? FariAppState.nextUrlBarPhase(
-            bar: urlBarPhase,
-            nav: navigationPhase,
-            event: event
-        )) ?? urlBarPhase
-        let nextNav = (try? FariAppState.nextNavigationPhase(
-            phase: navigationPhase,
-            event: event
-        )) ?? navigationPhase
-        urlBarPhase = nextBar
-        navigationPhase = nextNav
+        if let next = try? FariAppState.stepBrowser(s: browser, event: event) {
+            browser = next
+        }
     }
 
     @discardableResult
     public func applyZoom(_ action: FariAppState.ZoomAction) -> UInt64 {
-        zoomPercent = (try? FariAppState.nextZoomPercent(current: zoomPercent, action: action)) ?? 100
+        if let next = try? FariAppState.applyBrowserZoom(s: browser, action: action) {
+            browser = next
+        }
         return zoomPercent
     }
 
@@ -314,22 +252,25 @@ public final class VitrumStateController {
         canGoBack: Bool? = nil,
         canGoForward: Bool? = nil
     ) {
-        if let isLoading { self.webViewIsLoading = isLoading }
-        if let canGoBack { self.canGoBack = canGoBack }
-        if let canGoForward { self.canGoForward = canGoForward }
+        if let next = try? FariAppState.updateBrowserWebkit(
+            s: browser,
+            webviewLoading: isLoading ?? browser.webviewLoading,
+            canGoBack: canGoBack ?? browser.canGoBack,
+            canGoForward: canGoForward ?? browser.canGoForward
+        ) {
+            browser = next
+        }
     }
 
     public func buildMenuModel() -> FariMenus.MenuModel {
-        let atDefaultZoom = (try? FariAppState.isDefaultZoom(current: zoomPercent)) ?? true
-        let canZoomIn = (try? FariAppState.canZoomIn(current: zoomPercent)) ?? true
-        let canZoomOut = (try? FariAppState.canZoomOut(current: zoomPercent)) ?? true
+        let flags = try! FariAppState.computeMenuFlags(s: browser)
         return FariMenus.MenuModel(
-            notLoading: !isLoading,
-            atDefaultZoom: atDefaultZoom,
-            atMaxZoom: !canZoomIn,
-            atMinZoom: !canZoomOut,
-            cannotGoBack: !canGoBack,
-            cannotGoForward: !canGoForward
+            notLoading: flags.notLoading,
+            atDefaultZoom: flags.atDefaultZoom,
+            atMaxZoom: flags.atMaxZoom,
+            atMinZoom: flags.atMinZoom,
+            cannotGoBack: flags.cannotGoBack,
+            cannotGoForward: flags.cannotGoForward
         )
     }
 

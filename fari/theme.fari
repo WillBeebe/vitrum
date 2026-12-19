@@ -1,0 +1,25 @@
+fari 4
+
+# Vitrum layout geometry, typography, and surface styling tokens.
+# Compiled to FariThemeGen.swift via `faric swift -namespace FariTheme`.
+
+export stylesheet vitrum_theme
+rule ":root"
+  token window_width = "1280px"
+  token window_height = "840px"
+  token window_min_width = "320px"
+  token window_min_height = "240px"
+  token url_bar_width = "620px"
+  token url_bar_height = "42px"
+  token url_bar_top = "16px"
+  token url_bar_inset_x = "24px"
+  token url_bar_radius = "10px"
+  token url_bar_border_width = "0.5px"
+  token url_bar_shadow_blur = "16px"
+  token url_bar_shadow_offset_y = "-4px"
+  token url_bar_shadow_alpha = "0.25"
+  token url_bar_shadow_color = "rgba(0, 0, 0, 0.25)"
+  token url_field_font_size = "15px"
+  token url_field_pad_x = "14px"
+end
+end

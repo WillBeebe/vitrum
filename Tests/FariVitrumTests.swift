@@ -81,7 +81,7 @@ private func runAppStateTests() throws {
 
     checkEqual(VitrumTitleResolver.windowTitle(pageTitle: "  Docs  ", host: "example.com", isFailedBlank: true), "Docs", "page title wins")
     checkEqual(VitrumTitleResolver.windowTitle(pageTitle: "  ", host: "example.com", isFailedBlank: false), "example.com", "host fallback wins over default")
-    checkEqual(VitrumTitleResolver.windowTitle(pageTitle: nil, host: nil, isFailedBlank: true), "Vitrum — Failed to load", "failed blank shows banner")
+    checkEqual(VitrumTitleResolver.windowTitle(pageTitle: nil, host: nil, isFailedBlank: true), "Vitrum - Failed to load", "failed blank shows banner")
     checkEqual(VitrumTitleResolver.windowTitle(pageTitle: nil, host: nil, isFailedBlank: false), "Vitrum", "default window title")
 
     // 4. Checked zoom bounds [50, 300]
@@ -115,6 +115,41 @@ private func runAppStateTests() throws {
         rejectedHigh = true
     }
     check(rejectedHigh, "Range<50,300> rejects 301")
+
+    // 5. FariTheme tokens, shortcuts, responder routing, and URL-bar command projection
+    checkEqual(FariTheme.windowWidth, 1280, "FariTheme windowWidth == 1280")
+    checkEqual(FariTheme.windowHeight, 840, "FariTheme windowHeight == 840")
+    checkEqual(FariTheme.windowMinWidth, 320, "FariTheme windowMinWidth == 320")
+    checkEqual(FariTheme.windowMinHeight, 240, "FariTheme windowMinHeight == 240")
+    checkEqual(FariTheme.urlBarWidth, 620, "FariTheme urlBarWidth == 620")
+    checkEqual(FariTheme.urlBarHeight, 42, "FariTheme urlBarHeight == 42")
+    checkEqual(FariTheme.urlBarRadius, 10, "FariTheme urlBarRadius == 10")
+    checkEqual(FariTheme.urlBarShadowOffsetY, -4, "FariTheme urlBarShadowOffsetY == -4")
+    checkEqual(FariTheme.urlBarShadowAlpha, 0.25, "FariTheme urlBarShadowAlpha == 0.25")
+    checkEqual(try FariAppState.appWindowTitle(), "Vitrum", "FariAppState appWindowTitle")
+    checkEqual(try FariAppState.urlPlaceholder(), "Enter URL and press Return", "FariAppState urlPlaceholder")
+    checkEqual(try FariAppState.frameAutosaveName(), "VitrumMainWindow", "FariAppState frameAutosaveName")
+    checkEqual(try FariAppState.urlSchemePrefix(rule: .prependHTTP), "http://", "http prefix")
+    checkEqual(try FariAppState.urlSchemePrefix(rule: .prependHTTPS), "https://", "https prefix")
+    checkEqual(try FariAppState.urlBarCommand(wasVisible: false, nowVisible: true, forceFocus: false, hasPrefill: true), .showWithPrefill, "hidden->visible with prefill")
+    checkEqual(try FariAppState.urlBarCommand(wasVisible: false, nowVisible: true, forceFocus: false, hasPrefill: false), .showAndFocus, "hidden->visible focuses")
+    checkEqual(try FariAppState.urlBarCommand(wasVisible: true, nowVisible: false, forceFocus: false, hasPrefill: false), .hideAndFocusWebView, "visible->hidden focuses webview")
+    checkEqual(try FariAppState.urlBarCommand(wasVisible: true, nowVisible: true, forceFocus: false, hasPrefill: false), .noChange, "steady visible is noChange")
+    checkEqual(try FariAppState.shouldBeepOnEvent(event: .submitInvalidURL), true, "beep on invalid URL")
+    checkEqual(try FariAppState.shouldBeepOnEvent(event: .didFailProvisional), true, "beep on provisional fail")
+    checkEqual(try FariAppState.shouldBeepOnEvent(event: .didCommit), false, "no beep on commit")
+    checkEqual(try FariAppState.menuShortcutKey(cmd: .openLocation), "l", "Cmd+L shortcut from Fari")
+    checkEqual(try FariAppState.menuShortcutModifiers(cmd: .hideOthers), .cmdOpt, "Hide Others uses Cmd+Opt")
+    checkEqual(try FariAppState.menuShortcutModifiers(cmd: .toggleFullScreen), .cmdCtrl, "Toggle Full Screen uses Cmd+Ctrl")
+    checkEqual(try FariAppState.menuShortcutKey(cmd: .showAll), "", "Show All has no shortcut")
+    checkEqual(try FariAppState.menuEffect(cmd: .copy), .sendFirstResponder, "Copy routes to first responder")
+    checkEqual(try FariAppState.menuResponderSelector(cmd: .copy), "copy:", "Copy selector from Fari")
+    checkEqual(try FariAppState.menuResponderSelector(cmd: .toggleFullScreen), "toggleFullScreen:", "FullScreen selector from Fari")
+    checkEqual(try FariAppState.menuEffect(cmd: .quitVitrum), .terminateApp, "Quit routes to terminateApp")
+    checkEqual(try FariAppState.nextZoomStep(step: .z100, action: .zoomIn), .z110, "ZoomStep z100->z110")
+    checkEqual(try FariAppState.nextZoomStep(step: .z300, action: .zoomIn), .z300, "ZoomStep z300 clamps")
+    checkEqual(try FariAppState.nextZoomStep(step: .z50, action: .zoomOut), .z50, "ZoomStep z50 clamps")
+    checkEqual(try FariAppState.nextZoomStep(step: .z240, action: .reset), .z100, "ZoomStep reset->z100")
 }
 
 @MainActor

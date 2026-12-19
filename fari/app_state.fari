@@ -1,8 +1,9 @@
 fari 4
 
-# Vitrum canonical application state, URL normalization policy, window title
-# rules, zoom bounds, and URL-bar / navigation state machine.
-# Compiled to FariAppStateGen.swift via `faric swift -namespace FariAppState`.
+# Vitrum canonical application state, URL policy, window title rules,
+# zoom bounds, URL-bar command projection, keyboard shortcuts, and menu
+# effect routing. Compiled to FariAppStateGen.swift via
+# `faric swift -namespace FariAppState`.
 
 export choice LaunchPhase derives Data, Eq
     Booting
@@ -83,6 +84,142 @@ export choice ZoomAction derives Data, Eq
     ZoomOut
 end
 
+export choice ZoomStep derives Data, Eq
+    Z50
+    Z60
+    Z70
+    Z80
+    Z90
+    Z100
+    Z110
+    Z120
+    Z130
+    Z140
+    Z150
+    Z160
+    Z170
+    Z180
+    Z190
+    Z200
+    Z210
+    Z220
+    Z230
+    Z240
+    Z250
+    Z260
+    Z270
+    Z280
+    Z290
+    Z300
+end
+
+export choice URLBarCommand derives Data, Eq
+    NoChange
+    ShowAndFocus
+    ShowWithPrefill
+    HideAndFocusWebView
+end
+
+export choice MenuCommand derives Data, Eq
+    HideVitrum
+    HideOthers
+    ShowAll
+    QuitVitrum
+    OpenLocation
+    CloseWindow
+    Undo
+    Redo
+    Cut
+    Copy
+    Paste
+    SelectAll
+    ReloadPage
+    StopLoading
+    ZoomReset
+    ZoomIn
+    ZoomOut
+    ToggleFullScreen
+    GoBack
+    GoForward
+end
+
+export choice ModifierKind derives Data, Eq
+    None
+    Cmd
+    CmdOpt
+    CmdCtrl
+end
+
+export choice MenuEffect derives Data, Eq
+    HideApp
+    HideOtherApps
+    UnhideAllApps
+    TerminateApp
+    FocusURLBar
+    SendFirstResponder
+    ReloadWebView
+    StopWebView
+    ZoomReset
+    ZoomIn
+    ZoomOut
+    GoBackWebView
+    GoForwardWebView
+end
+
+export record BrowserState
+    launch          : LaunchPhase
+    nav             : NavigationPhase
+    url_bar         : URLBarPhase
+    zoom            : ZoomStep
+    webview_loading : Bool
+    can_go_back     : Bool
+    can_go_forward  : Bool
+end
+
+export record MenuFlags
+    not_loading       : Bool
+    at_default_zoom   : Bool
+    at_max_zoom       : Bool
+    at_min_zoom       : Bool
+    cannot_go_back    : Bool
+    cannot_go_forward : Bool
+end
+
+# Canonical UI text constants owned by Fari.
+export decision app_window_title() -> Utf8<1, 32> ! {}
+    return "Vitrum"
+end
+
+export decision url_placeholder() -> Utf8<1, 64> ! {}
+    return "Enter URL and press Return"
+end
+
+export decision frame_autosave_name() -> Utf8<1, 64> ! {}
+    return "VitrumMainWindow"
+end
+
+export decision static_window_title(kind: WindowTitleKind) -> Utf8<0, 64> ! {}
+    return match kind
+        PageTitle     -> ""
+        HostFallback  -> ""
+        FailedToLoad  -> "Vitrum - Failed to load"
+        DefaultVitrum -> "Vitrum"
+    end
+end
+
+# Initial checked browser state snapshot.
+export decision initial_browser_state() -> BrowserState ! {}
+    return BrowserState {
+        launch: LaunchPhase.Booting,
+        nav: NavigationPhase.Blank,
+        url_bar: URLBarPhase.Hidden,
+        zoom: ZoomStep.Z100,
+        webview_loading: false,
+        can_go_back: false,
+        can_go_forward: false
+    }
+end
+
 # Whether an incoming macOS open-URL event queues or loads immediately.
 export decision open_url_disposition(phase: LaunchPhase) -> OpenURLDisposition ! {}
     return match phase
@@ -100,7 +237,7 @@ export decision initial_launch_action(has_pending_url: Bool, has_arg_url: Bool) 
     end
 end
 
-# URL scheme normalization rule matching Vitrum's load(_:) behavior.
+# URL scheme normalization rule and prefix.
 export decision url_scheme_rule(kind: URLInputKind) -> URLSchemeRule ! {}
     return match kind
         Empty        -> URLSchemeRule.RejectEmpty
@@ -113,9 +250,16 @@ export decision url_scheme_rule(kind: URLInputKind) -> URLSchemeRule ! {}
     end
 end
 
+export decision url_scheme_prefix(rule: URLSchemeRule) -> Utf8<0, 16> ! {}
+    return match rule
+        RejectEmpty      -> ""
+        PreserveExisting -> ""
+        PrependHTTP      -> "http://"
+        PrependHTTPS     -> "https://"
+    end
+end
+
 # Whether the URL bar may be dismissed (Escape or end-editing).
-# Disallowed when no URL is loaded and no load is pending so the user is
-# never stranded on an empty blank window.
 export decision can_dismiss_url_bar(has_loaded_url: Bool, has_pending_load: Bool) -> Bool ! {}
     return match has_loaded_url | has_pending_load
         true  | _     -> true
@@ -124,8 +268,22 @@ export decision can_dismiss_url_bar(has_loaded_url: Bool, has_pending_load: Bool
     end
 end
 
-# Whether a provisional navigation failure should beep and display the error
-# prompt (cancelled loads are handled separately without beeping).
+export decision empty_url_should_show_bar(is_visible: Bool, can_dismiss: Bool) -> Bool ! {}
+    return match is_visible | can_dismiss
+        false | false -> true
+        _     | _     -> false
+    end
+end
+
+export decision should_beep_on_event(event: NavigationEvent) -> Bool ! {}
+    return match event
+        SubmitInvalidURL   -> true
+        DidFailProvisional -> true
+        _                  -> false
+    end
+end
+
+# Whether a provisional navigation failure should beep and display the error prompt.
 export decision should_handle_provisional_error(is_cancelled: Bool) -> Bool ! {}
     return match is_cancelled
         true  -> false
@@ -134,7 +292,6 @@ export decision should_handle_provisional_error(is_cancelled: Bool) -> Bool ! {}
 end
 
 # Whether a cancelled navigation should clear pending load state.
-# Ignores stale cancellations from loads already superseded by a newer request.
 export decision should_clear_pending_on_cancel(matches_active_nav: Bool, is_still_loading: Bool) -> Bool ! {}
     return match matches_active_nav | is_still_loading
         true  | false -> true
@@ -143,8 +300,7 @@ export decision should_clear_pending_on_cancel(matches_active_nav: Bool, is_stil
     end
 end
 
-# Whether a provisional failure should replace the window title with the
-# failure banner (only when no committed page is currently displayed).
+# Whether a provisional failure should replace the window title with the failure banner.
 export decision should_show_error_title(has_loaded_url: Bool) -> Bool ! {}
     return match has_loaded_url
         true  -> false
@@ -152,7 +308,7 @@ export decision should_show_error_title(has_loaded_url: Bool) -> Bool ! {}
     end
 end
 
-# Window title precedence: non-empty page title > failed-blank banner > host > "Vitrum".
+# Window title precedence: non-empty page title > host > failed-blank > "Vitrum".
 export decision resolve_window_title_kind(
     has_page_title: Bool,
     has_host: Bool,
@@ -187,11 +343,11 @@ end
 
 export decision navigation_has_loaded_url(phase: NavigationPhase) -> Bool ! {}
     return match phase
-        Loaded      -> true
-        LoadingPage -> true
-        Blank       -> false
+        Loaded         -> true
+        LoadingPage    -> true
+        Blank          -> false
         LoadingInitial -> false
-        FailedBlank -> false
+        FailedBlank    -> false
     end
 end
 
@@ -212,6 +368,125 @@ export decision url_bar_is_visible(phase: URLBarPhase) -> Bool ! {}
         VisibleEditing -> true
         VisibleError   -> true
     end
+end
+
+# URL-bar UI command projection: drives show/prefill/hide/focus cleanly.
+export decision url_bar_command(
+    was_visible: Bool,
+    now_visible: Bool,
+    force_focus: Bool,
+    has_prefill: Bool
+) -> URLBarCommand ! {}
+    return match was_visible | now_visible | force_focus | has_prefill
+        _     | true  | _     | true  -> URLBarCommand.ShowWithPrefill
+        false | true  | _     | false -> URLBarCommand.ShowAndFocus
+        true  | true  | true  | false -> URLBarCommand.ShowAndFocus
+        true  | true  | false | false -> URLBarCommand.NoChange
+        true  | false | _     | _     -> URLBarCommand.HideAndFocusWebView
+        false | false | _     | _     -> URLBarCommand.NoChange
+    end
+end
+
+# Exhaustive checked zoom step machine (illegal zoom values are unrepresentable).
+export decision zoom_step_percent(step: ZoomStep) -> UInt ! {}
+    return match step
+        Z50  -> 50
+        Z60  -> 60
+        Z70  -> 70
+        Z80  -> 80
+        Z90  -> 90
+        Z100 -> 100
+        Z110 -> 110
+        Z120 -> 120
+        Z130 -> 130
+        Z140 -> 140
+        Z150 -> 150
+        Z160 -> 160
+        Z170 -> 170
+        Z180 -> 180
+        Z190 -> 190
+        Z200 -> 200
+        Z210 -> 210
+        Z220 -> 220
+        Z230 -> 230
+        Z240 -> 240
+        Z250 -> 250
+        Z260 -> 260
+        Z270 -> 270
+        Z280 -> 280
+        Z290 -> 290
+        Z300 -> 300
+    end
+end
+
+export decision next_zoom_step(step: ZoomStep, action: ZoomAction) -> ZoomStep ! {}
+    return match step | action
+        _    | Reset   -> ZoomStep.Z100
+        Z50  | ZoomIn  -> ZoomStep.Z60
+        Z60  | ZoomIn  -> ZoomStep.Z70
+        Z70  | ZoomIn  -> ZoomStep.Z80
+        Z80  | ZoomIn  -> ZoomStep.Z90
+        Z90  | ZoomIn  -> ZoomStep.Z100
+        Z100 | ZoomIn  -> ZoomStep.Z110
+        Z110 | ZoomIn  -> ZoomStep.Z120
+        Z120 | ZoomIn  -> ZoomStep.Z130
+        Z130 | ZoomIn  -> ZoomStep.Z140
+        Z140 | ZoomIn  -> ZoomStep.Z150
+        Z150 | ZoomIn  -> ZoomStep.Z160
+        Z160 | ZoomIn  -> ZoomStep.Z170
+        Z170 | ZoomIn  -> ZoomStep.Z180
+        Z180 | ZoomIn  -> ZoomStep.Z190
+        Z190 | ZoomIn  -> ZoomStep.Z200
+        Z200 | ZoomIn  -> ZoomStep.Z210
+        Z210 | ZoomIn  -> ZoomStep.Z220
+        Z220 | ZoomIn  -> ZoomStep.Z230
+        Z230 | ZoomIn  -> ZoomStep.Z240
+        Z240 | ZoomIn  -> ZoomStep.Z250
+        Z250 | ZoomIn  -> ZoomStep.Z260
+        Z260 | ZoomIn  -> ZoomStep.Z270
+        Z270 | ZoomIn  -> ZoomStep.Z280
+        Z280 | ZoomIn  -> ZoomStep.Z290
+        Z290 | ZoomIn  -> ZoomStep.Z300
+        Z300 | ZoomIn  -> ZoomStep.Z300
+        Z50  | ZoomOut -> ZoomStep.Z50
+        Z60  | ZoomOut -> ZoomStep.Z50
+        Z70  | ZoomOut -> ZoomStep.Z60
+        Z80  | ZoomOut -> ZoomStep.Z70
+        Z90  | ZoomOut -> ZoomStep.Z80
+        Z100 | ZoomOut -> ZoomStep.Z90
+        Z110 | ZoomOut -> ZoomStep.Z100
+        Z120 | ZoomOut -> ZoomStep.Z110
+        Z130 | ZoomOut -> ZoomStep.Z120
+        Z140 | ZoomOut -> ZoomStep.Z130
+        Z150 | ZoomOut -> ZoomStep.Z140
+        Z160 | ZoomOut -> ZoomStep.Z150
+        Z170 | ZoomOut -> ZoomStep.Z160
+        Z180 | ZoomOut -> ZoomStep.Z170
+        Z190 | ZoomOut -> ZoomStep.Z180
+        Z200 | ZoomOut -> ZoomStep.Z190
+        Z210 | ZoomOut -> ZoomStep.Z200
+        Z220 | ZoomOut -> ZoomStep.Z210
+        Z230 | ZoomOut -> ZoomStep.Z220
+        Z240 | ZoomOut -> ZoomStep.Z230
+        Z250 | ZoomOut -> ZoomStep.Z240
+        Z260 | ZoomOut -> ZoomStep.Z250
+        Z270 | ZoomOut -> ZoomStep.Z260
+        Z280 | ZoomOut -> ZoomStep.Z270
+        Z290 | ZoomOut -> ZoomStep.Z280
+        Z300 | ZoomOut -> ZoomStep.Z290
+    end
+end
+
+export decision zoom_step_is_default(step: ZoomStep) -> Bool ! {}
+    return step == ZoomStep.Z100
+end
+
+export decision zoom_step_is_max(step: ZoomStep) -> Bool ! {}
+    return step == ZoomStep.Z300
+end
+
+export decision zoom_step_is_min(step: ZoomStep) -> Bool ! {}
+    return step == ZoomStep.Z50
 end
 
 # Checked zoom bounds: 50%..300% in exact 10% increments, default 100%.
@@ -315,5 +590,160 @@ export decision next_url_bar_phase(
         _ | LoadingInitial | DidCancelNavigation -> URLBarPhase.VisibleInitial
         _ | LoadingInitial | Stop                -> URLBarPhase.VisibleInitial
         _ | _              | _                   -> bar
+    end
+end
+
+# Atomic BrowserState transitions and derived projections.
+export refrain mark_browser_ready(s: BrowserState) -> BrowserState ! {}
+    return BrowserState {
+        launch: LaunchPhase.Ready,
+        nav: s.nav,
+        url_bar: s.url_bar,
+        zoom: s.zoom,
+        webview_loading: s.webview_loading,
+        can_go_back: s.can_go_back,
+        can_go_forward: s.can_go_forward
+    }
+end
+
+export refrain step_browser(s: BrowserState, event: NavigationEvent) -> BrowserState ! {}
+    let next_bar = next_url_bar_phase(s.url_bar, s.nav, event)
+    let next_nav = next_navigation_phase(s.nav, event)
+    return BrowserState {
+        launch: s.launch,
+        nav: next_nav,
+        url_bar: next_bar,
+        zoom: s.zoom,
+        webview_loading: s.webview_loading,
+        can_go_back: s.can_go_back,
+        can_go_forward: s.can_go_forward
+    }
+end
+
+export refrain apply_browser_zoom(s: BrowserState, action: ZoomAction) -> BrowserState ! {}
+    return BrowserState {
+        launch: s.launch,
+        nav: s.nav,
+        url_bar: s.url_bar,
+        zoom: next_zoom_step(s.zoom, action),
+        webview_loading: s.webview_loading,
+        can_go_back: s.can_go_back,
+        can_go_forward: s.can_go_forward
+    }
+end
+
+export refrain update_browser_webkit(
+    s: BrowserState,
+    webview_loading: Bool,
+    can_go_back: Bool,
+    can_go_forward: Bool
+) -> BrowserState ! {}
+    return BrowserState {
+        launch: s.launch,
+        nav: s.nav,
+        url_bar: s.url_bar,
+        zoom: s.zoom,
+        webview_loading: webview_loading,
+        can_go_back: can_go_back,
+        can_go_forward: can_go_forward
+    }
+end
+
+export refrain is_effectively_loading(s: BrowserState) -> Bool ! {}
+    if s.webview_loading
+        return true
+    end
+    return navigation_has_pending_load(s.nav)
+end
+
+export refrain browser_can_dismiss_url_bar(s: BrowserState, webview_has_url: Bool) -> Bool ! {}
+    let has_loaded = if webview_has_url then true else navigation_has_loaded_url(s.nav)
+    let has_pending = navigation_has_pending_load(s.nav)
+    return can_dismiss_url_bar(has_loaded, has_pending)
+end
+
+export refrain compute_menu_flags(s: BrowserState) -> MenuFlags ! {}
+    let loading = is_effectively_loading(s)
+    return MenuFlags {
+        not_loading: not loading,
+        at_default_zoom: zoom_step_is_default(s.zoom),
+        at_max_zoom: zoom_step_is_max(s.zoom),
+        at_min_zoom: zoom_step_is_min(s.zoom),
+        cannot_go_back: not s.can_go_back,
+        cannot_go_forward: not s.can_go_forward
+    }
+end
+
+# Keyboard shortcuts and AppKit effect routing owned completely by Fari.
+export decision menu_shortcut_key(cmd: MenuCommand) -> Utf8<0, 4> ! {}
+    return match cmd
+        HideVitrum       -> "h"
+        HideOthers       -> "h"
+        ShowAll          -> ""
+        QuitVitrum       -> "q"
+        OpenLocation     -> "l"
+        CloseWindow      -> "w"
+        Undo             -> "z"
+        Redo             -> "Z"
+        Cut              -> "x"
+        Copy             -> "c"
+        Paste            -> "v"
+        SelectAll        -> "a"
+        ReloadPage       -> "r"
+        StopLoading      -> "."
+        ZoomReset        -> "0"
+        ZoomIn           -> "="
+        ZoomOut          -> "-"
+        ToggleFullScreen -> "f"
+        GoBack           -> "["
+        GoForward        -> "]"
+    end
+end
+
+export decision menu_shortcut_modifiers(cmd: MenuCommand) -> ModifierKind ! {}
+    return match cmd
+        ShowAll          -> ModifierKind.None
+        HideOthers       -> ModifierKind.CmdOpt
+        ToggleFullScreen -> ModifierKind.CmdCtrl
+        _                -> ModifierKind.Cmd
+    end
+end
+
+export decision menu_effect(cmd: MenuCommand) -> MenuEffect ! {}
+    return match cmd
+        HideVitrum       -> MenuEffect.HideApp
+        HideOthers       -> MenuEffect.HideOtherApps
+        ShowAll          -> MenuEffect.UnhideAllApps
+        QuitVitrum       -> MenuEffect.TerminateApp
+        OpenLocation     -> MenuEffect.FocusURLBar
+        CloseWindow      -> MenuEffect.SendFirstResponder
+        Undo             -> MenuEffect.SendFirstResponder
+        Redo             -> MenuEffect.SendFirstResponder
+        Cut              -> MenuEffect.SendFirstResponder
+        Copy             -> MenuEffect.SendFirstResponder
+        Paste            -> MenuEffect.SendFirstResponder
+        SelectAll        -> MenuEffect.SendFirstResponder
+        ToggleFullScreen -> MenuEffect.SendFirstResponder
+        ReloadPage       -> MenuEffect.ReloadWebView
+        StopLoading      -> MenuEffect.StopWebView
+        ZoomReset        -> MenuEffect.ZoomReset
+        ZoomIn           -> MenuEffect.ZoomIn
+        ZoomOut          -> MenuEffect.ZoomOut
+        GoBack           -> MenuEffect.GoBackWebView
+        GoForward        -> MenuEffect.GoForwardWebView
+    end
+end
+
+export decision menu_responder_selector(cmd: MenuCommand) -> Utf8<0, 32> ! {}
+    return match cmd
+        CloseWindow      -> "performClose:"
+        Undo             -> "undo:"
+        Redo             -> "redo:"
+        Cut              -> "cut:"
+        Copy             -> "copy:"
+        Paste            -> "paste:"
+        SelectAll        -> "selectAll:"
+        ToggleFullScreen -> "toggleFullScreen:"
+        _                -> ""
     end
 end
