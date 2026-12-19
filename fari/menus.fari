@@ -1,0 +1,100 @@
+fari 4
+
+# Vitrum AppKit main menu bar surface + checked interactive menu state machine.
+# Drives NSApp.mainMenu via FariMenus.render(_:) and FariMenus.buildNSMenu(...)
+# and tracks menu-driven UI transitions via FariMenus.MachineStore.
+# Compiled to FariMenusGen.swift via `faric swift -namespace FariMenus`.
+
+choice MenuSurfaceState
+    LocationPrompt
+    Browsing
+    Loading
+    Closing
+end
+
+choice MenuIntent
+    HideVitrum
+    HideOthers
+    ShowAll
+    QuitVitrum
+    OpenLocation
+    CloseWindow
+    Undo
+    Redo
+    Cut
+    Copy
+    Paste
+    SelectAll
+    ReloadPage
+    StopLoading
+    ZoomReset
+    ZoomIn
+    ZoomOut
+    ToggleFullScreen
+    GoBack
+    GoForward
+end
+
+record MenuModel
+    not_loading       : Bool
+    at_default_zoom   : Bool
+    at_max_zoom       : Bool
+    at_min_zoom       : Bool
+    cannot_go_back    : Bool
+    cannot_go_forward : Bool
+end
+
+decision apply_menu(state: MenuSurfaceState, event: MenuIntent) -> MenuSurfaceState ! {}
+    return match state | event
+        _ | OpenLocation -> LocationPrompt
+        _ | ReloadPage   -> Loading
+        _ | GoBack       -> Loading
+        _ | GoForward    -> Loading
+        _ | StopLoading  -> Browsing
+        _ | CloseWindow  -> Closing
+        _ | QuitVitrum   -> Closing
+        _ | _            -> state
+    end
+end
+
+export surface main_menus(m: MenuModel) emits MenuIntent using apply_menu from LocationPrompt
+    group(label="Vitrum")
+        button(class="shortcut-cmd-h", label="Hide Vitrum", text="Hide Vitrum", activate=HideVitrum)
+        button(class="shortcut-cmd-opt-h", label="Hide Others", text="Hide Others", activate=HideOthers)
+        button(label="Show All", text="Show All", activate=ShowAll)
+        text(class="divider", value="-")
+        button(class="shortcut-cmd-q", label="Quit Vitrum", text="Quit Vitrum", activate=QuitVitrum)
+    end
+
+    group(label="File")
+        button(class="shortcut-cmd-l", label="Open Location\u2026", text="Open Location\u2026", activate=OpenLocation)
+        text(class="divider", value="-")
+        button(class="shortcut-cmd-w", label="Close", text="Close", activate=CloseWindow)
+    end
+
+    group(label="Edit")
+        button(class="shortcut-cmd-z", label="Undo", text="Undo", activate=Undo)
+        button(class="shortcut-cmd-shift-z", label="Redo", text="Redo", activate=Redo)
+        text(class="divider", value="-")
+        button(class="shortcut-cmd-x", label="Cut", text="Cut", activate=Cut)
+        button(class="shortcut-cmd-c", label="Copy", text="Copy", activate=Copy)
+        button(class="shortcut-cmd-v", label="Paste", text="Paste", activate=Paste)
+        button(class="shortcut-cmd-a", label="Select All", text="Select All", activate=SelectAll)
+    end
+
+    group(label="View")
+        button(class="shortcut-cmd-r", label="Reload", text="Reload", activate=ReloadPage)
+        button(class="shortcut-cmd-dot", label="Stop", text="Stop", disabled=m.not_loading, activate=StopLoading)
+        text(class="divider", value="-")
+        button(class="shortcut-cmd-0", label="Actual Size", text="Actual Size", disabled=m.at_default_zoom, activate=ZoomReset)
+        button(class="shortcut-cmd-eq", label="Zoom In", text="Zoom In", disabled=m.at_max_zoom, activate=ZoomIn)
+        button(class="shortcut-cmd-minus", label="Zoom Out", text="Zoom Out", disabled=m.at_min_zoom, activate=ZoomOut)
+        text(class="divider", value="-")
+        button(class="shortcut-cmd-ctrl-f", label="Toggle Full Screen", text="Toggle Full Screen", activate=ToggleFullScreen)
+    end
+
+    group(label="Navigate")
+        button(class="shortcut-cmd-lbracket", label="Back", text="Back", disabled=m.cannot_go_back, activate=GoBack)
+        button(class="shortcut-cmd-rbracket", label="Forward", text="Forward", disabled=m.cannot_go_forward, activate=GoForward)
+    end
+end

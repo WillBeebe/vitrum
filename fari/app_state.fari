@@ -1,0 +1,319 @@
+fari 4
+
+# Vitrum canonical application state, URL normalization policy, window title
+# rules, zoom bounds, and URL-bar / navigation state machine.
+# Compiled to FariAppStateGen.swift via `faric swift -namespace FariAppState`.
+
+export choice LaunchPhase derives Data, Eq
+    Booting
+    Ready
+end
+
+export choice OpenURLDisposition derives Data, Eq
+    QueuePending
+    LoadImmediately
+end
+
+export choice InitialLaunchAction derives Data, Eq
+    LoadPending
+    LoadArgument
+    ShowURLBar
+end
+
+export choice NavigationPhase derives Data, Eq
+    Blank
+    LoadingInitial
+    Loaded
+    LoadingPage
+    FailedBlank
+end
+
+export choice URLBarPhase derives Data, Eq
+    Hidden
+    VisibleInitial
+    VisibleEditing
+    VisibleError
+end
+
+export choice NavigationEvent derives Data, Eq
+    LaunchWithURL
+    LaunchEmpty
+    FocusURLBar
+    SubmitValidURL
+    SubmitInvalidURL
+    CancelURLBar
+    EndEditingURLBar
+    DidCommit
+    DidFinish
+    DidFailProvisional
+    DidCancelNavigation
+    Reload
+    Stop
+    GoBack
+    GoForward
+end
+
+export choice URLInputKind derives Data, Eq
+    Empty
+    HasScheme
+    AboutScheme
+    Localhost
+    LoopbackIPv4
+    LoopbackIPv6
+    RemoteHost
+end
+
+export choice URLSchemeRule derives Data, Eq
+    RejectEmpty
+    PreserveExisting
+    PrependHTTP
+    PrependHTTPS
+end
+
+export choice WindowTitleKind derives Data, Eq
+    PageTitle
+    HostFallback
+    FailedToLoad
+    DefaultVitrum
+end
+
+export choice ZoomAction derives Data, Eq
+    Reset
+    ZoomIn
+    ZoomOut
+end
+
+# Whether an incoming macOS open-URL event queues or loads immediately.
+export decision open_url_disposition(phase: LaunchPhase) -> OpenURLDisposition ! {}
+    return match phase
+        Booting -> OpenURLDisposition.QueuePending
+        Ready   -> OpenURLDisposition.LoadImmediately
+    end
+end
+
+# Startup action priority: queued open-URL event > CLI arg > open URL bar.
+export decision initial_launch_action(has_pending_url: Bool, has_arg_url: Bool) -> InitialLaunchAction ! {}
+    return match has_pending_url | has_arg_url
+        true  | _     -> InitialLaunchAction.LoadPending
+        false | true  -> InitialLaunchAction.LoadArgument
+        false | false -> InitialLaunchAction.ShowURLBar
+    end
+end
+
+# URL scheme normalization rule matching Vitrum's load(_:) behavior.
+export decision url_scheme_rule(kind: URLInputKind) -> URLSchemeRule ! {}
+    return match kind
+        Empty        -> URLSchemeRule.RejectEmpty
+        HasScheme    -> URLSchemeRule.PreserveExisting
+        AboutScheme  -> URLSchemeRule.PreserveExisting
+        Localhost    -> URLSchemeRule.PrependHTTP
+        LoopbackIPv4 -> URLSchemeRule.PrependHTTP
+        LoopbackIPv6 -> URLSchemeRule.PrependHTTP
+        RemoteHost   -> URLSchemeRule.PrependHTTPS
+    end
+end
+
+# Whether the URL bar may be dismissed (Escape or end-editing).
+# Disallowed when no URL is loaded and no load is pending so the user is
+# never stranded on an empty blank window.
+export decision can_dismiss_url_bar(has_loaded_url: Bool, has_pending_load: Bool) -> Bool ! {}
+    return match has_loaded_url | has_pending_load
+        true  | _     -> true
+        false | true  -> true
+        false | false -> false
+    end
+end
+
+# Whether a provisional navigation failure should beep and display the error
+# prompt (cancelled loads are handled separately without beeping).
+export decision should_handle_provisional_error(is_cancelled: Bool) -> Bool ! {}
+    return match is_cancelled
+        true  -> false
+        false -> true
+    end
+end
+
+# Whether a cancelled navigation should clear pending load state.
+# Ignores stale cancellations from loads already superseded by a newer request.
+export decision should_clear_pending_on_cancel(matches_active_nav: Bool, is_still_loading: Bool) -> Bool ! {}
+    return match matches_active_nav | is_still_loading
+        true  | false -> true
+        true  | true  -> false
+        false | _     -> false
+    end
+end
+
+# Whether a provisional failure should replace the window title with the
+# failure banner (only when no committed page is currently displayed).
+export decision should_show_error_title(has_loaded_url: Bool) -> Bool ! {}
+    return match has_loaded_url
+        true  -> false
+        false -> true
+    end
+end
+
+# Window title precedence: non-empty page title > failed-blank banner > host > "Vitrum".
+export decision resolve_window_title_kind(
+    has_page_title: Bool,
+    has_host: Bool,
+    has_load_error: Bool
+) -> WindowTitleKind ! {}
+    return match has_page_title | has_host | has_load_error
+        true  | _     | _     -> WindowTitleKind.PageTitle
+        false | true  | _     -> WindowTitleKind.HostFallback
+        false | false | true  -> WindowTitleKind.FailedToLoad
+        false | false | false -> WindowTitleKind.DefaultVitrum
+    end
+end
+
+# Keep target="_blank" / popup navigations inside the single Vitrum window.
+export decision should_open_popup_in_same_window(has_target_frame: Bool) -> Bool ! {}
+    return match has_target_frame
+        false -> true
+        true  -> false
+    end
+end
+
+# Checked navigation predicates derived from NavigationPhase.
+export decision navigation_has_pending_load(phase: NavigationPhase) -> Bool ! {}
+    return match phase
+        LoadingInitial -> true
+        LoadingPage    -> true
+        Blank          -> false
+        Loaded         -> false
+        FailedBlank    -> false
+    end
+end
+
+export decision navigation_has_loaded_url(phase: NavigationPhase) -> Bool ! {}
+    return match phase
+        Loaded      -> true
+        LoadingPage -> true
+        Blank       -> false
+        LoadingInitial -> false
+        FailedBlank -> false
+    end
+end
+
+export decision navigation_is_failed_blank(phase: NavigationPhase) -> Bool ! {}
+    return match phase
+        FailedBlank    -> true
+        Blank          -> false
+        LoadingInitial -> false
+        Loaded         -> false
+        LoadingPage    -> false
+    end
+end
+
+export decision url_bar_is_visible(phase: URLBarPhase) -> Bool ! {}
+    return match phase
+        Hidden         -> false
+        VisibleInitial -> true
+        VisibleEditing -> true
+        VisibleError   -> true
+    end
+end
+
+# Checked zoom bounds: 50%..300% in exact 10% increments, default 100%.
+export refrain next_zoom_percent(current: Range<50, 300>, action: ZoomAction) -> UInt ! {}
+    if action == ZoomAction.Reset
+        return 100
+    end
+    if action == ZoomAction.ZoomIn
+        if current <= 290
+            return current + 10
+        end
+        return 300
+    end
+    if current >= 60
+        return current - 10
+    end
+    return 50
+end
+
+export decision can_zoom_in(current: Range<50, 300>) -> Bool ! {}
+    return current < 300
+end
+
+export decision can_zoom_out(current: Range<50, 300>) -> Bool ! {}
+    return current > 50
+end
+
+export decision is_default_zoom(current: Range<50, 300>) -> Bool ! {}
+    return current == 100
+end
+
+# Checked state machine for Vitrum's navigation lifecycle.
+export decision next_navigation_phase(phase: NavigationPhase, event: NavigationEvent) -> NavigationPhase ! {}
+    return match phase | event
+        Blank          | LaunchWithURL       -> NavigationPhase.LoadingInitial
+        Blank          | LaunchEmpty         -> NavigationPhase.Blank
+        Blank          | SubmitValidURL      -> NavigationPhase.LoadingInitial
+        Blank          | DidCommit           -> NavigationPhase.Loaded
+        Blank          | DidFailProvisional  -> NavigationPhase.FailedBlank
+
+        LoadingInitial | LaunchWithURL       -> NavigationPhase.LoadingInitial
+        LoadingInitial | SubmitValidURL      -> NavigationPhase.LoadingInitial
+        LoadingInitial | DidCommit           -> NavigationPhase.Loaded
+        LoadingInitial | DidFinish           -> NavigationPhase.Loaded
+        LoadingInitial | DidFailProvisional  -> NavigationPhase.FailedBlank
+        LoadingInitial | DidCancelNavigation -> NavigationPhase.Blank
+        LoadingInitial | Stop                -> NavigationPhase.Blank
+
+        Loaded         | LaunchWithURL       -> NavigationPhase.LoadingPage
+        Loaded         | SubmitValidURL      -> NavigationPhase.LoadingPage
+        Loaded         | Reload              -> NavigationPhase.LoadingPage
+        Loaded         | GoBack              -> NavigationPhase.LoadingPage
+        Loaded         | GoForward           -> NavigationPhase.LoadingPage
+        Loaded         | DidCommit           -> NavigationPhase.Loaded
+        Loaded         | DidFinish           -> NavigationPhase.Loaded
+        Loaded         | DidFailProvisional  -> NavigationPhase.Loaded
+
+        LoadingPage    | LaunchWithURL       -> NavigationPhase.LoadingPage
+        LoadingPage    | SubmitValidURL      -> NavigationPhase.LoadingPage
+        LoadingPage    | Reload              -> NavigationPhase.LoadingPage
+        LoadingPage    | GoBack              -> NavigationPhase.LoadingPage
+        LoadingPage    | GoForward           -> NavigationPhase.LoadingPage
+        LoadingPage    | DidCommit           -> NavigationPhase.Loaded
+        LoadingPage    | DidFinish           -> NavigationPhase.Loaded
+        LoadingPage    | DidFailProvisional  -> NavigationPhase.Loaded
+        LoadingPage    | DidCancelNavigation -> NavigationPhase.Loaded
+        LoadingPage    | Stop                -> NavigationPhase.Loaded
+
+        FailedBlank    | LaunchWithURL       -> NavigationPhase.LoadingInitial
+        FailedBlank    | SubmitValidURL      -> NavigationPhase.LoadingInitial
+        FailedBlank    | DidCommit           -> NavigationPhase.Loaded
+        FailedBlank    | DidFailProvisional  -> NavigationPhase.FailedBlank
+
+        _              | _                   -> phase
+    end
+end
+
+# Checked state machine for Vitrum's floating URL bar overlay.
+export decision next_url_bar_phase(
+    bar: URLBarPhase,
+    nav: NavigationPhase,
+    event: NavigationEvent
+) -> URLBarPhase ! {}
+    return match bar | nav | event
+        _ | _              | LaunchWithURL       -> URLBarPhase.Hidden
+        _ | _              | LaunchEmpty         -> URLBarPhase.VisibleInitial
+        _ | Blank          | FocusURLBar         -> URLBarPhase.VisibleInitial
+        _ | FailedBlank    | FocusURLBar         -> URLBarPhase.VisibleError
+        _ | _              | FocusURLBar         -> URLBarPhase.VisibleEditing
+        _      | _              | SubmitValidURL      -> URLBarPhase.Hidden
+        Hidden | Blank          | SubmitInvalidURL    -> URLBarPhase.VisibleError
+        Hidden | FailedBlank    | SubmitInvalidURL    -> URLBarPhase.VisibleError
+        _      | _              | SubmitInvalidURL    -> bar
+        _ | Blank          | CancelURLBar        -> bar
+        _ | FailedBlank    | CancelURLBar        -> bar
+        _ | _              | CancelURLBar        -> URLBarPhase.Hidden
+        _ | Blank          | EndEditingURLBar    -> bar
+        _ | FailedBlank    | EndEditingURLBar    -> bar
+        _ | _              | EndEditingURLBar    -> URLBarPhase.Hidden
+        _ | _              | DidFailProvisional  -> URLBarPhase.VisibleError
+        _ | LoadingInitial | DidCancelNavigation -> URLBarPhase.VisibleInitial
+        _ | LoadingInitial | Stop                -> URLBarPhase.VisibleInitial
+        _ | _              | _                   -> bar
+    end
+end
