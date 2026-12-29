@@ -10,6 +10,7 @@ import SwiftUI
 public enum FariTheme: Sendable {
     public static let entry: String = "vitrum_theme"
     public static let sourceSHA256: String = "aa7a4e7d5a9e740f8a7ec1ec446f4edb01f5d00eb4ada4a287cd098d670c5b1c"
+    public static let layers: [String] = []
 
     public enum Raw: Sendable {
         // --window-width
@@ -44,6 +45,25 @@ public enum FariTheme: Sendable {
         public static let urlFieldFontSize: String = "15px"
         // --url-field-pad-x
         public static let urlFieldPadX: String = "14px"
+    }
+
+    public enum CSSVars: Sendable {
+        public static let windowWidth: String = "--window-width"
+        public static let windowHeight: String = "--window-height"
+        public static let windowMinWidth: String = "--window-min-width"
+        public static let windowMinHeight: String = "--window-min-height"
+        public static let urlBarWidth: String = "--url-bar-width"
+        public static let urlBarHeight: String = "--url-bar-height"
+        public static let urlBarTop: String = "--url-bar-top"
+        public static let urlBarInsetX: String = "--url-bar-inset-x"
+        public static let urlBarRadius: String = "--url-bar-radius"
+        public static let urlBarBorderWidth: String = "--url-bar-border-width"
+        public static let urlBarShadowBlur: String = "--url-bar-shadow-blur"
+        public static let urlBarShadowOffsetY: String = "--url-bar-shadow-offset-y"
+        public static let urlBarShadowAlpha: String = "--url-bar-shadow-alpha"
+        public static let urlBarShadowColor: String = "--url-bar-shadow-color"
+        public static let urlFieldFontSize: String = "--url-field-font-size"
+        public static let urlFieldPadX: String = "--url-field-pad-x"
     }
 
     #if canImport(CoreGraphics)
@@ -156,4 +176,6 @@ public enum FariTheme: Sendable {
         }
     }
     #endif
+
+    public enum Themes: Sendable {}
 }
